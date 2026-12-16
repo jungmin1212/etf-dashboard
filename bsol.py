@@ -9,7 +9,7 @@ import pandas as pd
 
 from utils import to_float, find_first, fetch_page_text, split_adjusted_share_delta, HEADERS
 
-URL = "https://bsoletf.com"
+URL = "https://www.bitwiseetfs.com/single-asset/bsol"
 DATA_DIR = Path("bsol_tracker")
 SNAPSHOT_CSV = DATA_DIR / "bsol_daily_snapshots.csv"
 TRACK_CSV = DATA_DIR / "bsol_cost_basis_track.csv"
@@ -96,7 +96,7 @@ _WAYBACK_ROWS = [
 
 def parse_snapshot(text):
     # 1. 날짜 형식 유연화
-    data_as_of_all = re.findall(r"Data as of\s*(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})", text, re.I)
+    data_as_of_all = re.findall(r"Data as of:?\s*(\d{2}/\d{2}/\d{4}|\d{4}-\d{2}-\d{2})", text, re.I)
     if data_as_of_all:
         asof = pd.to_datetime(data_as_of_all).max().date().isoformat()
     else:
@@ -108,11 +108,13 @@ def parse_snapshot(text):
         "sol_in_trust": find_first(text, [
             r"Solana in Trust\s*([\d,]+(?:\.\d+)?)",
             r"Total SOL in Trust\s*([\d,]+(?:\.\d+)?)",
-            r"SOL in Trust\s*([\d,]+(?:\.\d+)?)"
+            r"SOL in Trust\s*([\d,]+(?:\.\d+)?)",
+            r"\(SOL\) in Trust\s*([\d,]+(?:\.\d+)?)"
         ]),
         "market_value_usd": find_first(text, [
             r"Market Value\s*\$([\d,]+(?:\.\d+)?)",
-            r"Total Market Value\s*\$([\d,]+(?:\.\d+)?)"
+            r"Total Market Value\s*\$([\d,]+(?:\.\d+)?)",
+            r"SOLANA\s+SOL\s+[\d,.]+\s+\$([\d,]+(?:\.\d+)?)"
         ]),
         "sol_per_share": find_first(text, [
             r"Solana per Share\s*([\d,]+(?:\.\d+)?)",
@@ -129,6 +131,8 @@ def parse_snapshot(text):
             r"Closing Price\s*\$([\d,]+(?:\.\d+)?)"
         ]),
         "premium_discount_pct": find_first(text, [
+            r"Premium/Discount %\s*([-\d.]+)%",
+            r"Difference\s+-?\$[\d.]+\s+Premium/Disc[^\d-]*([-\d.]+)%",
             r"Premium\s*/\s*Discount.*?([-\d.]+)%",
             r"Premium.*Discount.*?([-\d.]+)%"
         ]),
@@ -149,6 +153,14 @@ def parse_snapshot(text):
             r"Staking Reward Rate[^\d-]*([-\d.]+)%"
         ]),
     }
+
+    # 페이지의 주당 SOL은 소수 둘째 자리로 반올림돼(0.14) 쓸 수 없다 → 보유량 / 발행주식수로 계산
+    if snapshot["shares_outstanding"] > 0 and not np.isnan(snapshot["sol_in_trust"]):
+        snapshot["sol_per_share"] = round(snapshot["sol_in_trust"] / snapshot["shares_outstanding"], 6)
+
+    # AUM은 "$557.28M"처럼 백만 단위로 표시된다
+    if snapshot["aum_usd"] < 100_000:
+        snapshot["aum_usd"] *= 1_000_000
 
     # implied price fallback
     if np.isnan(snapshot["market_value_usd"]) and not np.isnan(snapshot["nav_usd"]) and not np.isnan(snapshot["shares_outstanding"]):

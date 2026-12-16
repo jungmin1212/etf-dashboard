@@ -24,7 +24,11 @@ def to_float(x):
     if x is None or (isinstance(x, float) and np.isnan(x)):
         return np.nan
     s = str(x).strip().replace("$", "").replace(",", "").replace("%", "")
-    return float(s) if s not in {"", "-", "—"} else np.nan
+    if s in {"", "-", "—"}:
+        return np.nan
+    # "32075 M"처럼 단위가 붙은 표기 (iShares 순자산, 2026-12 변경)
+    scale = {"K": 1e3, "M": 1e6, "B": 1e9}.get(s[-1].upper())
+    return float(s[:-1].strip()) * scale if scale else float(s)
 
 
 def find_first(text, patterns, cast="float"):
